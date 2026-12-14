@@ -1,0 +1,16 @@
+# Upstream code must never be committed: SAT2LoD2 is under an OSU EULA that
+# forbids redistribution. Only the adapter layer lives in this repository.
+source/SAT2LoD2/
+source/mit_semseg_upstream/
+!source/README.md
+
+# Runtime artefacts
+results/
+logs/
+tmp/
+__pycache__/
+*.pyc
+*.glb
+*.ply
+*.npz
+*.npy
