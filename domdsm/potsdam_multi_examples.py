@@ -80,8 +80,6 @@ def prepare(case_id):
     case=EXPERIMENT/case_id
     for f in ['inputs','results','logs']:
         (case/f).mkdir(parents=True,exist_ok=True)
-    (case/'source').symlink_to(ROOT/'source',target_is_directory=True) if not (case/'source').exists() else None
-    shutil.copy2(ROOT/'run_sat2lod2.py', case/'run_sat2lod2.py')
     source=ROOT/'source'
     rgbfile=source/mesh.TILE[0]; dsmfile=source/mesh.TILE[1]
     halo=340
@@ -231,21 +229,15 @@ def fit(cid, retry=False):
     case,_=load_info(cid)
     print('BEGIN SAT',cid,flush=True)
     rec={'sat':'failed'};t=time.monotonic()
-    executable = [sys.executable,'-u',str(ROOT/'run_sat2lod2_base_env.py'),'--case',str(case)]
-    original_log=case/'logs/sat2lod2.log'
-    # The legacy resume path existed because trimesh's removed decimation API
-    # aborted A1/A2 during mesh export. run_sat2lod2_base_env.py now shims that
-    # call, so a fresh run completes in one pass; resume is kept as a fallback.
-    can_resume=False
-    if retry and (case/'results/status.json').is_file():
-        shutil.copy2(case/'results/status.json',case/'results/status_first_attempt.json')
-    if can_resume:
-        executable=[sys.executable,'-u',str(ROOT/'potsdam_sat_resume_mesh.py'),str(case)]
-        rec['resumed_from']='completed upstream roof fit; resumed mesh export'
+    output = case / 'results' / 'sat2lod2'
+    if retry and output.exists():
+        output.rename(output.with_name('sat2lod2_previous_' + str(time.time_ns())))
+    executable = [sys.executable, '-u', str(ROOT / 'dom_dsm_reconstruct_cli.py'),
+                  '--dom', str(case / 'inputs/dom.tif'), '--dsm', str(case / 'inputs/dsm.tif'),
+                  '--output-dir', str(output), '--building-mask', str(case / 'inputs/auto_building_mask.png')]
     try:
         with (case/'logs'/('sat2lod2_retry.log' if retry else 'sat2lod2.log')).open('w') as log:
-            subprocess.run(executable+([] if can_resume else ['--workers','1','--length-px','45','--mask','auto_building_mask.png']),
-                           cwd=case,stdout=log,stderr=subprocess.STDOUT,timeout=420,check=True)
+            subprocess.run(executable, cwd=case, stdout=log, stderr=subprocess.STDOUT, check=True)
         pack_obj(case)
         render_command(cid,'sat')
         rec['sat']='ok'

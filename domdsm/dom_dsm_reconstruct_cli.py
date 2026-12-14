@@ -16,12 +16,14 @@ Exit codes follow the document's convention:
 """
 
 import argparse
+from unittest.mock import patch
 import json
 import os
 import shutil
 import sys
 import time
 import traceback
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -43,14 +45,18 @@ def parse_args():
     ap.add_argument("--output-dir", required=True,
                     help="new or empty directory for all results")
     ap.add_argument("--building-mask", default=None,
-                    help="optional 0/255 PNG/SHP mask; derived from DOM+DSM when omitted")
+                    help="optional binary PNG mask; derived from DOM+DSM when omitted")
     ap.add_argument("--length-px", type=int, default=45,
                     help="upstream Tl in pixels (default 45)")
     ap.add_argument("--workers", type=int, default=1,
                     help="process count, 1..4 (default 1)")
+    ap.add_argument("--scene", action="store_true", help="also export terrain and buildings to scene.glb")
     ap.add_argument("--roof-only", action="store_true",
                     help="skip the wall mesh and keep only the roof model")
-    return ap.parse_args()
+    args = ap.parse_args()
+    if args.scene and args.roof_only:
+        ap.error("--scene requires the wall mesh and cannot be used with --roof-only")
+    return args
 
 
 def validate_inputs(dom, dsm):
@@ -64,14 +70,25 @@ def validate_inputs(dom, dsm):
         fail(4, f"rasterio/numpy not importable: {exc}")
     try:
         with rasterio.open(dom) as src_dom, rasterio.open(dsm) as src_dsm:
-            if src_dom.crs and src_dsm.crs and str(src_dom.crs) != str(src_dsm.crs):
+            if src_dom.crs != src_dsm.crs:
                 fail(3, f"DOM/DSM CRS differ: {src_dom.crs} vs {src_dsm.crs}")
             if src_dom.shape != src_dsm.shape:
                 fail(3, f"DOM/DSM size differ: {src_dom.shape} vs {src_dsm.shape}")
             if src_dom.count < 3:
                 fail(3, f"DOM must have at least 3 bands, found {src_dom.count}")
             transform = src_dom.transform
-            data = src_dsm.read(1)
+            if not np.allclose(tuple(transform), tuple(src_dsm.transform), rtol=0, atol=1e-6):
+                fail(3, "DOM/DSM affine transforms differ")
+            if transform.a <= 0 or transform.e >= 0 or transform.b or transform.d:
+                fail(3, "Use north-up, unrotated GeoTIFFs")
+            if src_dom.dtypes[0] != "uint8" or src_dsm.dtypes[0] not in ("float32", "float64"):
+                fail(3, "Use uint8 RGB and floating-point DSM")
+            if src_dsm.crs and (not src_dsm.crs.is_projected or src_dsm.crs.linear_units != "metre"):
+                fail(3, "Use a projected CRS in metres")
+            data = src_dsm.read(1, masked=True)
+            if np.ma.getmaskarray(data).any() or not np.isfinite(data).all():
+                fail(3, "Fill DSM nodata and non-finite elevations before reconstruction")
+            data = data.data
     except Exception as exc:  # noqa: BLE001
         fail(3, f"raster unreadable: {exc}")
     values = data[np.isfinite(data)]
@@ -155,7 +172,7 @@ def main():
     out_dir = Path(args.output_dir).resolve()
 
     # --- 1. output directory
-    if out_dir.exists() and any(out_dir.iterdir()):
+    if out_dir.is_dir() and any(out_dir.iterdir()):
         fail(1, f"output directory is not empty: {out_dir}")
     if out_dir.exists() and not out_dir.is_dir():
         fail(1, f"output path is not a directory: {out_dir}")
@@ -180,8 +197,13 @@ def main():
             mask_src = Path(args.building_mask)
             if not mask_src.is_file():
                 fail(3, f"building mask not found: {mask_src}")
-            shutil.copy2(mask_src, work / "building_mask.png")
-            shutil.copy2(mask_src, out_dir / "building_mask.png")
+            from PIL import Image
+            import rasterio
+            with Image.open(mask_src) as mask, rasterio.open(dom) as raster:
+                if mask.format != "PNG" or mask.size != (raster.width, raster.height) or mask.mode not in ("1", "L"):
+                    fail(3, "Expected a single-channel PNG on the DOM grid")
+                mask.convert("L").point(lambda v: 255 if v else 0).save(work / "building_mask.png")
+            shutil.copy2(work / "building_mask.png", out_dir / "building_mask.png")
             mask_name = "building_mask.png"
             coverage = None
         else:
@@ -200,21 +222,26 @@ def main():
     try:
         import sat2lod2_compat
         sat2lod2_compat.install_all(ROOT / "source" / "SAT2LoD2" / "code")
-        sys.path[:0] = [str(ROOT / "source" / "SAT2LoD2" / "code"),
-                        str(ROOT / "source" / "mit_semseg_upstream")]
+        sys.path.insert(0, str(ROOT / "source" / "SAT2LoD2" / "code"))
         import cv2
         cv2.setNumThreads(1)
         cv2.ocl.setUseOpenCL(False)
-        from SAT2LoD2 import Ui_MainWindow
+        # The CLI always supplies a PNG. Avoid importing the unused HRNet stack.
+        # SAT2LoD2 also obtains os from its wildcard import of hrnet_seg.
+        mask_only = types.ModuleType("hrnet_seg")
+        mask_only.os = os
+        sys.modules.setdefault("hrnet_seg", mask_only)
+        import SAT2LoD2
+        Ui_MainWindow = SAT2LoD2.Ui_MainWindow
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
         fail(4, f"cannot import the reconstruction module: {exc}")
 
     import json as _json
     record = {
-        "upstream_commit": "dc85a9785713e7fe411f71514c4fc17ba6c9fd00",
+        "reference_upstream_commit": "dc85a9785713e7fe411f71514c4fc17ba6c9fd00",
         "upstream_code_modified": False,
-        "environment": "TRELLIS base (/root/miniconda3)",
+        "environment": sys.executable,
         "workers": args.workers,
         "reconstruction_parameters": {"Tl_px": args.length_px, "Td_RGB": 10,
                                       "Th1_m": 0.5, "Th2_m": 0.1},
@@ -228,9 +255,20 @@ def main():
     cwd = os.getcwd()
     os.chdir(ROOT / "source" / "SAT2LoD2" / "code")
     try:
-        window.run_fit_main(str(work / "dsm.tif"), str(work / "dom.tif"),
-                            str(work / mask_name), "none", str(out_dir),
-                            args.length_px, 10, 0.5, 0.1)
+        # SAT2LoD2 creates its pools with cpu_count() - 1 processes.
+        upstream_roof_writer = SAT2LoD2.write_obj_roof_type
+
+        def write_roof(filename, vertices, faces, texture, shape2d, *rest):
+            # An all-irregular tile has zero rectangle records, each normally 16 columns.
+            if shape2d.size == 0:
+                shape2d = shape2d.reshape(0, 16)
+            return upstream_roof_writer(filename, vertices, faces, texture, shape2d, *rest)
+
+        with patch("multiprocessing.cpu_count", return_value=args.workers + 1), patch.object(
+                SAT2LoD2, "write_obj_roof_type", write_roof):
+            window.run_fit_main(str(work / "dsm.tif"), str(work / "dom.tif"),
+                                str(work / mask_name), "none", str(out_dir),
+                                args.length_px, 10, 0.5, 0.1)
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
         record.update(status="failed", error=str(exc),
@@ -252,6 +290,16 @@ def main():
         (out_dir / "invocation.json").write_text(_json.dumps(record, indent=2) + "\n")
         fail(9, f"reconstruction did not produce: {missing}")
 
+    if args.roof_only and not (out_dir / "building_model_roof.obj").is_file():
+        fail(9, "upstream did not produce a roof model")
+    if args.scene:
+        try:
+            from potsdam_scene_export import build_scene
+            record["scene"] = build_scene(dom, dsm, str(out_dir))
+        except Exception as exc:
+            record.update(status="failed", error=str(exc))
+            (out_dir / "invocation.json").write_text(json.dumps(record, indent=2))
+            fail(9, f"scene export failed: {exc}")
     if args.roof_only:
         for name in ("building_model.obj", "building_model.mtl", "model_texture.jpg"):
             p = out_dir / name
@@ -279,6 +327,10 @@ def main():
         "model_json_path": str(out_dir / "building_3dmodel.json"),
         "faces": faces,
     }
+    if args.roof_only:
+        summary.update(obj_path=None, texture_path=None)
+    if args.scene:
+        summary["scene_path"] = str(out_dir / "scene.glb")
     (out_dir / "run_summary.json").write_text(_json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, ensure_ascii=False), flush=True)
 

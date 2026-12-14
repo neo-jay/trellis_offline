@@ -24,7 +24,6 @@ affine==3.0.1
 rdp==0.8                # polygon simplification (building_polygon.py)
 pyshp==2.3.1            # shapefile reader, imported by building_refinement.py
 fast-simplification==0.2.0   # backend for the trimesh decimation shim
-yacs==0.1.8             # imported transitively via hrnet_seg -> mit_semseg
 
 # Already present in the TRELLIS env (listed for reference, do NOT reinstall):
 #   numpy 1.26.3, scipy 1.14.1, scikit-image 0.24.0, opencv-python 4.10.0,

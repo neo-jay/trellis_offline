@@ -24,58 +24,19 @@ import os
 import numpy as np
 
 
-def _load_config(out_dir):
-    """Locate the crop anchor (`site_origin_east_north_height_m`, `pixel_m`).
+def _load_config(dom_path, dsm_path):
+    """Use the same pixel-centre world file as the CLI, independent of output location."""
+    import rasterio
 
-    The CLI writes only invocation.json into the result directory, so look for a
-    run_config.json in the usual places: the result dir, its parent (case dir),
-    and <case>/inputs. Without an anchor the building vertices stay in absolute
-    UTM/height coordinates and no longer align with the terrain.
-    """
-    import glob
-
-    candidates = [
-        os.path.join(out_dir, "run_config.json"),
-        os.path.join(glob.escape(out_dir), "..", "run_config.json"),
-        os.path.join(out_dir, "..", "run_config.json"),
-        os.path.join(out_dir, "..", "inputs", "run_config.json"),
-        os.path.join(out_dir, "..", "..", "run_config.json"),
-        os.path.join(out_dir, "..", "..", "inputs", "run_config.json"),
-    ]
-    merged = {}
-    for path in candidates:
-        if not os.path.isfile(path):
-            continue
-        with open(path, encoding="utf-8") as fh:
-            cfg = json.load(fh)
-        for key in ("site_origin_east_north_height_m", "pixel_m",
-                    "baseline_stride_px", "crop_affine", "crs"):
-            if key in cfg and key not in merged:
-                merged[key] = cfg[key]
-    for path in (os.path.join(out_dir, "invocation.json"),):
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as fh:
-                inv = json.load(fh)
-            for key in ("site_origin_east_north_height_m", "pixel_m"):
-                if key in inv and key not in merged:
-                    merged[key] = inv[key]
-    if "site_origin_east_north_height_m" not in merged:
-        # Derive the anchor from the crop affine and the DSM minimum, matching
-        # the convention used when the case was prepared.
-        import rasterio
-
-        for rel in ("../inputs/dom.tif", "../../inputs/dom.tif"):
-            dom = os.path.join(out_dir, rel)
-            if os.path.isfile(dom):
-                with rasterio.open(dom) as ds:
-                    t = ds.transform
-                    w, h = ds.width, ds.height
-                cx = t.c + t.a * (w / 2.0) + t.b * (h / 2.0)
-                cy = t.f + t.d * (w / 2.0) + t.e * (h / 2.0)
-                merged["site_origin_east_north_height_m"] = [cx, cy, 0.0]
-                merged.setdefault("pixel_m", [abs(t.a), abs(t.e)])
-                break
-    return merged
+    with rasterio.open(dom_path) as dom, rasterio.open(dsm_path) as dsm:
+        t = dom.transform
+        if dom.crs != dsm.crs or dom.shape != dsm.shape or not np.allclose(
+                tuple(t), tuple(dsm.transform), rtol=0, atol=1e-6):
+            raise ValueError("DOM and DSM must use the same grid")
+        east, north = t * (0.5, 0.5)
+        low = float(np.nanmin(dsm.read(1)))
+        return {"site_origin_east_north_height_m": [east, north, low],
+                "pixel_m": [abs(t.a), abs(t.e)]}
 
 
 def terrain_mesh(dom_path, dsm_path, stride_px=1):
@@ -173,10 +134,9 @@ def build_scene(dom_path, dsm_path, out_dir, stride_px=1, include="both"):
     """Write scene.glb with terrain and buildings as separate primitives."""
     import trimesh
 
-    cfg = _load_config(out_dir)
-    if not cfg.get("site_origin_east_north_height_m") and cfg.get("crs"):
-        # crop() writes the anchor into run_config; fall back to the affine centre
-        pass
+    cfg = _load_config(dom_path, dsm_path)
+    if stride_px < 1:
+        raise ValueError("stride must be positive")
 
     parts = {}
     if include in ("both", "terrain"):
@@ -184,8 +144,9 @@ def build_scene(dom_path, dsm_path, out_dir, stride_px=1, include="both"):
     if include in ("both", "buildings"):
         obj = os.path.join(out_dir, "building_model.obj")
         tex = os.path.join(out_dir, "model_texture.jpg")
-        if os.path.isfile(obj) and os.path.isfile(tex):
-            parts["buildings"] = building_mesh(obj, tex, cfg)
+        if not os.path.isfile(obj) or not os.path.isfile(tex):
+            raise FileNotFoundError("Missing building_model.obj or model_texture.jpg")
+        parts["buildings"] = building_mesh(obj, tex, cfg)
 
     if not parts:
         raise ValueError("nothing to export: no terrain and no building mesh")
@@ -195,6 +156,7 @@ def build_scene(dom_path, dsm_path, out_dir, stride_px=1, include="both"):
         scene.add_geometry(mesh, geom_name=name, node_name=name)
 
     path = os.path.join(out_dir, "scene.glb")
+    os.makedirs(out_dir, exist_ok=True)
     with open(path, "wb") as fh:
         fh.write(scene.export(file_type="glb", include_normals=True))
 

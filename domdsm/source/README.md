@@ -1,42 +1,13 @@
-# Upstream sources are NOT bundled
+# 上游源码与可选实验数据
 
-This directory must be populated by the user before `dom_dsm_reconstruct_cli.py`
-can run. Nothing here is distributed by this repository.
+几何重建使用 [GDAOSU/LOD2BuildingModel](https://github.com/GDAOSU/LOD2BuildingModel/tree/dc85a9785713e7fe411f71514c4fc17ba6c9fd00)，固定提交为 `dc85a9785713e7fe411f71514c4fc17ba6c9fd00`。请使用方先核对[原始许可](https://github.com/GDAOSU/LOD2BuildingModel/blob/dc85a9785713e7fe411f71514c4fc17ba6c9fd00/license)中的内部非商业用途、转交与修改限制。仓库仅保留校验清单和接入代码。
 
-Required layout:
+联网时由 `run.sh --setup` 从该提交直接下载清单中的文件。离线时由使用方将已获授权的同版本文件放在本目录的 `SAT2LoD2/`，确保 `SAT2LoD2/license` 与 `SAT2LoD2/code/*.py` 层级正确。保留原始字节和换行。可在仓库根目录检查：
 
-```
-domdsm/source/
-├── SAT2LoD2/
-│   ├── code/                 # SAT2LoD2.py, building_*.py, hrnet_seg.py, dsm2mesh.py
-│   ├── software/             # optional GUI assets, not needed for the CLI
-│   └── license
-└── mit_semseg_upstream/
-    └── mit_semseg/           # imported transitively by hrnet_seg
+```bash
+(cd domdsm/source/SAT2LoD2 && sha256sum -c ../../upstream.sha256)
 ```
 
-## SAT2LoD2
+所有项目都应显示 OK。已有目录校验失败时脚本不会覆盖，请备份并检查文件层级、版本、换行和下载完整性。
 
-Repository: https://github.com/GDAOSU/LOD2BuildingModel
-Commit used for the reported results: `dc85a9785713e7fe411f71514c4fc17ba6c9fd00`
-
-**License (read before use)** — The Ohio State University EULA:
-
-- granted **only for internal, non-commercial** purposes;
-- the Works **must not be distributed**, transmitted or displayed to third
-  parties by sale, rental, lease, lending or **any other means**;
-- **no modification**, translation, adaptation, merger or derivative works.
-
-`sat2lod2_compat.py` therefore never edits upstream files on disk. All
-compatibility handling (numpy aliases, ragged arrays, removed trimesh API,
-headless PyQt5 stub, `x != []` comparisons) is applied **in-process at import
-time**. `git status` inside `source/SAT2LoD2` stays clean.
-
-Because redistribution is prohibited, this repository intentionally contains
-none of the upstream code. Obtain it yourself and comply with the EULA.
-
-## mit_semseg
-
-Imported by `hrnet_seg.py` at module import time even when a building mask is
-supplied (so the segmentation branch is never executed). Source archive used:
-SHA-256 `30a84d58aba721ec52d8c1be9e0182b31b2927cd3329b8e7bd1de73368237bbf`.
+可选 Potsdam 实验将 `top_potsdam_2_10_RGB.tif`、`dsm_potsdam_02_10.tif` 和对比所需的 `top_potsdam_2_10_label.tif` 放在本目录，保留配套世界文件。固定窗口按 0.05 米像素设计。普通用户使用自己的 DOM 和 DSM 时无需这些文件。
