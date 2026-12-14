@@ -1,0 +1,47 @@
+# DOM/DSM reconstruction inside the TRELLIS base environment
+#
+# This module no longer needs its own virtual environment. Everything runs in
+# /root/miniconda3, which already provides numpy/scipy/trimesh/torch/opencv/
+# scikit-image/rasterio-compatible foundations.
+#
+# Rule followed: ADD packages only, never upgrade or replace an existing pin.
+# The TRELLIS pipeline depends on numpy 1.26.3 / scipy 1.14.1 / trimesh 4.5.3 /
+# torch 2.1.2+cu121, and those versions are unchanged after this install.
+#
+# Verify before/after with:
+#   python -m pip list | sort > /tmp/before.txt
+#   python -m pip install -r requirements.txt
+#   python -m pip list | sort > /tmp/after.txt
+#   comm -23 /tmp/before.txt /tmp/after.txt   # must be empty
+
+# ---------------------------------------------------------------- additions
+# Raster IO (GeoTIFF + world file). rasterio pulls snuggs/cligj/click-plugins;
+# affine is a hard dependency of rasterio's transform module.
+rasterio==1.3.11
+affine==3.0.1
+
+# SAT2LoD2 geometry branch
+rdp==0.8                # polygon simplification (building_polygon.py)
+pyshp==2.3.1            # shapefile reader, imported by building_refinement.py
+fast-simplification==0.2.0   # backend for the trimesh decimation shim
+
+# Already present in the TRELLIS env (listed for reference, do NOT reinstall):
+#   numpy 1.26.3, scipy 1.14.1, scikit-image 0.24.0, opencv-python 4.10.0,
+#   Pillow 10.2.0, trimesh 4.5.3, torch 2.1.2+cu121, imageio, tifffile, tqdm
+
+# Deliberately NOT installed
+#   PyQt5     -> replaced by a stub in sat2lod2_compat.py (headless geometry only)
+#   pyrender  -> replaced by potsdam_render_gl.py (moderngl, already present)
+#   PyOpenGL  -> not needed by the moderngl renderer
+#   pyglet    -> not needed by the moderngl renderer
+
+# System libraries required for offscreen rendering (already present on this
+# host, no pip install):
+#   libgl1-mesa-dri (provides /usr/lib/x86_64-linux-gnu/dri/swrast_dri.so)
+#   libegl1, libegl-mesa0
+#
+# Runtime environment for rendering (conda's libstdc++ is too old for
+# libLLVM-15, which swrast needs):
+#   export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libstdc++.so.6
+#   export LIBGL_DRIVERS_PATH=/usr/lib/x86_64-linux-gnu/dri
+#   export LIBGL_ALWAYS_SOFTWARE=1

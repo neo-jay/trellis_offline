@@ -7,6 +7,8 @@
 
 两个入口共用**一个 conda 环境**，无需切换。
 
+另有独立的 [DOM/DSM 建筑与地形重建交接说明](domdsm/README.md)。在 Linux x86_64 上准备 Python 3.10 后，执行 `bash domdsm/run.sh --setup --demo /tmp/domdsm-demo` 即可安装并验收，不需要 TRELLIS 权重。
+
 ---
 
 ## 快速开始

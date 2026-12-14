@@ -1,0 +1,15 @@
+# Only instructions may be tracked under source.
+source/*
+!source/README.md
+.venv/
+__pycache__/
+*.pyc
+inputs/
+results/
+logs/
+tmp/
+dom_dsm_only_examples/
+*.glb
+*.ply
+*.npz
+*.npy
